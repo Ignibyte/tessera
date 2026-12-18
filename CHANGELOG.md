@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.4.7 (2026-12-18)
+
+Protocol version 2, as in 0.3.0; nothing a server must change. Writes work on plain http, and a
+form submission that fails before it is sent goes to the browser. No known issues.
+
 - A write is now sent from a page on an insecure origin (plain http on any host but localhost).
   Browsers define `crypto.randomUUID` only in a secure context, so making the `Tessera-Write-Id`
   threw there, and a POST form or any other write did nothing and said nothing. The id, still a
