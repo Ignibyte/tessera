@@ -610,6 +610,20 @@ default so work could go on; Chad confirms or changes it, and until then the cod
     by a script, they run once the attributes' observer sees it go.
   - Cost: the default build 33,962 bytes gzipped (33,400 before), the csp build 41,760 (41,187); the
     budgets are unchanged.
+- **A form submission that fails before it is sent goes to the browser** (decided by Chad,
+  2026-12-18, ticket #46). On plain http with any host but localhost, `crypto.randomUUID` is not
+  defined, so making the write id threw after the `submit` event was prevented, and nothing was
+  sent or shown. The id now falls back to `crypto.getRandomValues`. A form submission that fails
+  before it is dispatched (`failed` with no HTTP status, or a rejection) is submitted again with
+  the same submitter, and Tessera leaves that one to the browser. The failure is still reported.
+  - A write that may have been sent is never handed back. The outcome alone does not prove that: a
+    write answered with `Tessera-Location` takes the outcome of the visit that follows, which can
+    be `failed` with no status, and an interceptor's `after` that throws rejects a write already
+    sent. So the forms listener records each dispatched write with its own `before` interceptor.
+  - The page sees a second `submit` event for a submission handed back, as `requestSubmit` fires
+    one, so a page's own `submit` listeners run twice for it.
+  - An interceptor whose `before` throws on a write still makes it `indeterminate`, though it was
+    not sent, so that write is not handed back.
 
 ## Open
 

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A write is now sent from a page on an insecure origin (plain http on any host but localhost).
+  Browsers define `crypto.randomUUID` only in a secure context, so making the `Tessera-Write-Id`
+  threw there, and a POST form or any other write did nothing and said nothing. The id, still a
+  version 4 UUID, now comes from `crypto.getRandomValues` when `randomUUID` is missing (#46).
+- A form submission that fails before it is sent, such as one whose `data-target` names an anchor
+  the page lacks, is reported and then submitted by the browser, as it would be without Tessera.
+  A write that may have been sent is never sent again. The page sees a second `submit` event for a
+  submission handed back (#46).
+
 ## 0.4.6 (2026-11-19)
 
 Protocol version 2, as in 0.3.0; nothing a server must change. One new attribute, `data-mount`,

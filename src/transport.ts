@@ -256,6 +256,19 @@ function isWrite(method: Method): boolean {
 }
 
 /**
+ * A new `Tessera-Write-Id` (protocol 5.8), a version 4 UUID. A browser defines `randomUUID` only in
+ * a secure context, so on plain http it is made from `getRandomValues`, which every context has.
+ */
+function newWriteId(crypto: Omit<Crypto, "randomUUID"> & Partial<Pick<Crypto, "randomUUID">>): string {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte, index) =>
+    (index === 6 ? (byte & 0x0f) | 0x40 : index === 8 ? (byte & 0x3f) | 0x80 : byte).toString(16).padStart(2, "0"),
+  )
+    .join("")
+    .replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
+}
+
+/**
  * Targets as `Tessera-Targets` carries them (protocol 4.3): each component's path with its props
  * token and its anchor, when its element has them, and regions as they are.
  */
@@ -919,6 +932,15 @@ export function createTransport(options: TransportOptions): Transport {
         return { status: "failed", error };
       }
     }
+    let writeId: string | undefined;
+    if (isWrite(method)) {
+      try {
+        writeId = newWriteId(window.crypto);
+      } catch (error) {
+        report(error, undefined);
+        return { status: "failed", error };
+      }
+    }
     const request: TesseraRequest = Object.freeze({
       kind: input.kind,
       method,
@@ -928,7 +950,7 @@ export function createTransport(options: TransportOptions): Transport {
       body: input.body,
       signals,
       history: input.kind === "visit" || input.kind === "submit" ? (input.history ?? "push") : "none",
-      writeId: isWrite(method) ? window.crypto.randomUUID() : undefined,
+      writeId,
     });
 
     const requestClass: RequestClass = isWrite(method) ? "write" : input.poll ? "poll" : "read";
