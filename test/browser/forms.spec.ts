@@ -151,6 +151,54 @@ test.describe("with JavaScript", () => {
   });
 });
 
+test.describe("on an insecure origin, where crypto.randomUUID is not defined", () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const FORM = '[data-region="content"] form';
+
+  /** /form, its POST held by the controller, so the test reads what the server received. */
+  async function openHeld(page: Page, name: string): Promise<string> {
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(Crypto.prototype, "randomUUID");
+    });
+    await page.goto("/form");
+    await page.waitForFunction(() => "tesseraHarness" in window);
+    expect(await page.evaluate(() => "randomUUID" in crypto)).toBe(false);
+    await mark(page);
+    await page.locator("#name").fill("Ada");
+    return hold(page, FORM, name, "form");
+  }
+
+  test("a POST form lands through Tessera, with a UUID write id", async ({ page, request }) => {
+    const id = await openHeld(page, "insecure");
+    await page.locator(`${FORM} button`).click();
+    await expect.poll(async () => (await captured(request, id)).length).toBe(1);
+    const [record] = await captured(request, id);
+    expect(record?.headers["tessera-request"]).toBe("submit");
+    expect(record?.headers["tessera-write-id"]).toMatch(UUID);
+    await request.post(`/_control/${id}/release`, { data: { serve: "/form" } });
+    await expect(page.locator("#done")).toHaveText("Thanks, Ada.");
+    expect(await marked(page)).toBe(true);
+    expect(await captured(request, id)).toHaveLength(1);
+  });
+
+  test("a submission Tessera refuses before sending goes as the browser sends it", async ({ page, request }) => {
+    const id = await openHeld(page, "handed-back");
+    await page.locator(FORM).evaluate((form) => {
+      form.setAttribute("data-target", "@nowhere");
+    });
+    await page.locator(`${FORM} button`).click({ noWaitAfter: true });
+    await expect.poll(async () => (await captured(request, id)).length).toBe(1);
+    const [record] = await captured(request, id);
+    expect(record?.method).toBe("POST");
+    expect(record?.body).toContain("name=Ada");
+    expect(Object.keys(record?.headers ?? {}).filter((name) => name.startsWith("tessera-"))).toEqual([]);
+    await request.post(`/_control/${id}/release`, { data: { serve: "/form" } });
+    await expect(page.locator("#done")).toHaveText("Thanks, Ada.");
+    expect(await marked(page)).toBe(false);
+    expect(await captured(request, id)).toHaveLength(1);
+  });
+});
+
 test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 

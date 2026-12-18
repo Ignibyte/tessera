@@ -2,7 +2,8 @@
 // real submitter and never resends a write. jqstar 0027's contract (declined there, never built):
 // eligibility, a blocked second write, focus on the errors after a 422 or 409, and a visible
 // message when a write's fate is unknown. A GET form's submission is a visit, a read: a newer one
-// goes and supersedes the older (protocol 4.6), so search as you type ends on the last query.
+// goes and supersedes the older (protocol 4.6), so search as you type ends on the last query. A
+// submission that fails before it is sent goes to the browser, as it would without Tessera.
 import { busyElements, resolveTarget } from "./coordination.ts";
 import type { Kernel } from "./kernel.ts";
 import { resolveAnchors } from "./patch.ts";
@@ -67,6 +68,34 @@ export function interceptForms(options: FormOptions): void {
   const settleMs = options.settleMs ?? 1000;
   const inFlight = new WeakSet<HTMLFormElement>();
   const messages = new WeakMap<HTMLFormElement, Element>();
+  /** Forms the browser is submitting now, because Tessera could not. */
+  const handedBack = new WeakSet<EventTarget>();
+  /**
+   * Forms whose latest write was dispatched, so it may have been saved. The outcome alone does not
+   * say: a write's follow-up visit can fail, and an interceptor that throws rejects after the send.
+   */
+  const dispatched = new WeakSet<Element>();
+  transport.intercept({
+    before: ({ request }) => {
+      if (request.writeId !== undefined && request.element) dispatched.add(request.element);
+    },
+  });
+
+  /**
+   * Submits the form again for the browser to send; its `submit` event is left alone below. In a
+   * task of its own: a click's submission can fail in a microtask while its `submit` event is still
+   * being dispatched, and a browser ignores `requestSubmit` until that ends.
+   */
+  const handBack = (form: HTMLFormElement, submitter: HTMLElement | null): void => {
+    setTimeout(() => {
+      handedBack.add(form);
+      try {
+        form.requestSubmit(submitter);
+      } finally {
+        handedBack.delete(form);
+      }
+    });
+  };
 
   /** After a 422 or 409: the error summary in the form's targets, else the first invalid field. */
   const focusErrors = async (targets: readonly string[]): Promise<void> => {
@@ -98,6 +127,7 @@ export function interceptForms(options: FormOptions): void {
   };
 
   kernel.listen("forms:submit", document, "submit", (event) => {
+    if (event.target && handedBack.has(event.target)) return;
     const eligibility = formEligibility(event as SubmitEvent, document);
     if ("refused" in eligibility) return;
     const { form, submitter, method } = eligibility;
@@ -108,6 +138,7 @@ export function interceptForms(options: FormOptions): void {
     if (write) {
       if (inFlight.has(form)) return;
       inFlight.add(form);
+      dispatched.delete(form);
       messages.get(form)?.remove();
       messages.delete(form);
     }
@@ -120,13 +151,13 @@ export function interceptForms(options: FormOptions): void {
     }
     void transport
       .submit(form, submitter)
+      .catch((error: unknown): RequestOutcome => ({ status: "failed", error }))
       .then(async (outcome) => {
         if (write) inFlight.delete(form);
-        if (outcome.status === "indeterminate") indeterminate(form, outcome);
+        const unsent = outcome.status === "failed" && outcome.httpStatus === undefined && !(write && dispatched.has(form));
+        if (unsent) handBack(form, submitter);
+        else if (outcome.status === "indeterminate") indeterminate(form, outcome);
         else if (outcome.status === "committed" && (outcome.httpStatus === 422 || outcome.httpStatus === 409)) await focusErrors(targets);
-      })
-      .catch(() => {
-        if (write) inFlight.delete(form);
       });
   });
 }

@@ -227,6 +227,111 @@ describe("taking over submits", () => {
   });
 });
 
+describe("a submission that fails before it is sent", () => {
+  const page = (attributes: string): string =>
+    `<main data-region="content"><form id="f" action="/save" ${attributes}><input name="name" value="Ada"><button id="go" name="intent" value="send">Send</button></form></main>`;
+  let stop: (() => void) | undefined;
+
+  afterEach(() => {
+    stop?.();
+    stop = undefined;
+  });
+
+  /** Forms over the fixture; `native` holds the submitter of each submit left to the browser. */
+  function forms(attributes: string) {
+    const fixture = setup(page(attributes));
+    interceptForms({ kernel: fixture.kernel, transport: fixture.transport, settleMs: 50 });
+    const native: (string | undefined)[] = [];
+    const record = (event: SubmitEvent): void => {
+      if (!event.defaultPrevented) native.push(event.submitter?.id);
+      event.preventDefault();
+    };
+    window.addEventListener("submit", record);
+    stop = () => {
+      window.removeEventListener("submit", record);
+    };
+    const submit = (): void => {
+      fixture.form("#f").requestSubmit(fixture.find("#go"));
+    };
+    return { ...fixture, native, submit };
+  }
+
+  const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 30));
+
+  it.each([["POST", 'method="post" data-target="@nowhere"'], ["GET", 'data-target="@nowhere"']])("goes to the browser once, with its submitter: a %s form", async (_method, attributes) => {
+    const { submit, native, calls, reported } = forms(attributes);
+    submit();
+    expect(native).toEqual([]);
+    await settled();
+    expect(native).toEqual(["go"]);
+    expect(calls).toEqual([]);
+    expect(reported).toHaveLength(1);
+  });
+
+  it("goes to the browser when the transport rejects", async () => {
+    const { submit, native, transport, calls } = forms('method="post"');
+    vi.spyOn(transport, "submit").mockRejectedValueOnce(new Error("no request"));
+    submit();
+    await settled();
+    expect(native).toEqual(["go"]);
+    expect(calls).toEqual([]);
+  });
+
+  it("leaves the form's next submission to Tessera", async () => {
+    const { submit, native, calls, form, respond } = forms('method="post" data-target="@nowhere"');
+    submit();
+    await settled();
+    form("#f").removeAttribute("data-target");
+    respond(() => empty(204));
+    submit();
+    await settled();
+    expect(native).toEqual(["go"]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("is not a write whose answer never came", async () => {
+    const { submit, native, calls, respond } = forms('method="post"');
+    respond(networkFailure);
+    submit();
+    await settled();
+    expect(calls).toHaveLength(1);
+    expect(native).toEqual([]);
+  });
+
+  it("is not a write whose follow-up visit failed", async () => {
+    const { submit, native, calls, respond, transport } = forms('method="post"');
+    const failed = vi.fn();
+    transport.intercept({
+      before: ({ request }) => {
+        if (request.kind === "visit") throw new Error("no visit");
+      },
+      after: ({ request, outcome }) => {
+        if (request.kind === "submit") failed(outcome.status, outcome.httpStatus);
+      },
+    });
+    respond(() => empty(200, { "Tessera-Location": "/done", "Tessera-Protocol": "2" }));
+    submit();
+    await settled();
+    expect(failed.mock.calls).toEqual([["failed", undefined]]);
+    expect(calls).toHaveLength(1);
+    expect(native).toEqual([]);
+  });
+
+  it("is not a write an interceptor threw on after it was sent", async () => {
+    const { submit, native, calls, respond, transport } = forms('method="post"');
+    transport.intercept({
+      after: () => {
+        throw new Error("no after");
+      },
+    });
+    respond(() => empty(204));
+    submit();
+    await settled();
+    expect(calls).toHaveLength(1);
+    expect(native).toEqual([]);
+  });
+});
+
 describe("the encoding guard", () => {
   it("drops a Content-Type an interceptor sets on a request with a body", async () => {
     const { transport, calls } = setup(`<main data-region="content"></main>`);

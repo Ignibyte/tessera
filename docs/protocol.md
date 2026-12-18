@@ -447,13 +447,15 @@ form's data in the form's encoding. A GET or DELETE action has no body.
   same-origin, with `credentials: "same-origin"`. A cross-origin link or form is left to the
   browser.
 - No resent write. A write is dispatched once. A network failure, a timeout, an abort or an answer
-  cut short (shorter than its `Content-Length`) after dispatch is reported as **indeterminate**
-  (it may have been saved) and is never retried, and a
-  redirect answering a write is never followed by resending the body (section 5.4). Tessera may
-  retry a GET. One resend is outside Tessera's reach: Chromium and Firefox resend a request by
-  themselves when a reused keep-alive connection closes before any answer, on the view that the
-  server never saw it (WebKit does not, and Tessera then reports the write indeterminate). That
-  repeat carries the first one's `Tessera-Write-Id`, so a server can tell it apart (section 5.8).
+  cut short (shorter than its `Content-Length`) after dispatch is reported as **indeterminate** (it
+  may have been saved) and is never retried, and a redirect answering a write is never followed by
+  resending the body (section 5.4). Tessera may retry a GET. A form submission that fails before it
+  is dispatched was never sent, so Tessera hands it to the browser, which submits the form as it
+  would without Tessera. One resend is outside Tessera's reach: Chromium and Firefox resend a
+  request by themselves when a reused keep-alive connection closes before any answer, on the view
+  that the server never saw it (WebKit does not, and Tessera then reports the write indeterminate).
+  That repeat carries the first one's `Tessera-Write-Id`, so a server can tell it apart (section
+  5.8).
 - No second write from a form while its first is in flight: a POST form's repeated submit sends
   nothing, even after the first settles. A GET form's submission is a visit, a read, so this rule
   does not hold it: a newer submission is sent and supersedes the older one (section 4.6), and a
@@ -649,7 +651,9 @@ the current page's URL for anything else. A full load is always a GET; it never 
 
 ### 5.8 Repeated writes
 
-Every write carries `Tessera-Write-Id`, a UUID Tessera makes for that submission. Submitting the
+Every write carries `Tessera-Write-Id`, a version 4 UUID Tessera makes for that submission: from
+`crypto.randomUUID()`, or, on an insecure origin (plain http on any host but localhost), where
+browsers do not define it, from `crypto.getRandomValues()`, in the same form. Submitting the
 same form again is a new submission with a new id; a browser repeating the request by itself
 (section 4.5) sends the same id. Interceptors cannot change or remove it.
 

@@ -392,6 +392,33 @@ describe("the write id", () => {
     expect(first).not.toBe(second);
   });
 
+  describe("on an insecure origin", () => {
+    afterEach(() => {
+      Reflect.deleteProperty(window.crypto, "randomUUID");
+      Reflect.deleteProperty(window.crypto, "getRandomValues");
+    });
+
+    it("is a version 4 UUID from getRandomValues, new each time", async () => {
+      Object.defineProperty(window.crypto, "randomUUID", { value: undefined, configurable: true });
+      const { transport, calls } = setup(content);
+      for (let sent = 0; sent < 20; sent++) await transport.request({ kind: "action", method: "POST", url: "/x", body: "" });
+      const ids = calls.map(({ headers }) => headers["tessera-write-id"]);
+      expect(ids).toHaveLength(20);
+      for (const id of ids) expect(id).toMatch(UUID);
+      expect(new Set(ids).size).toBe(20);
+    });
+
+    it("that cannot be made fails the write, reported and not sent", async () => {
+      const refusal = new Error("no random values");
+      Object.defineProperty(window.crypto, "randomUUID", { value: undefined, configurable: true });
+      Object.defineProperty(window.crypto, "getRandomValues", { value: () => { throw refusal; }, configurable: true });
+      const { transport, calls, reported } = setup(content);
+      expect(await transport.request({ kind: "submit", method: "POST", url: "/x", body: "" })).toEqual({ status: "failed", error: refusal });
+      expect(reported).toEqual([refusal]);
+      expect(calls).toEqual([]);
+    });
+  });
+
   it("cannot be changed or removed by an interceptor", async () => {
     const { transport, calls } = setup(content);
     transport.intercept({
