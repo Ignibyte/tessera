@@ -3,11 +3,12 @@ number: 46
 uuid: 30db293c-367f-4dd1-9010-2eb9f3bad4ee
 title: "A write on an insecure origin is never sent, and says nothing"
 type: bug
-status: in-progress
+status: done
 tags: 
 created: 2026-12-18T14:24:26Z
-updated: 2026-12-18T17:23:35Z
+updated: 2026-12-18T17:23:52Z
 phase: "check"
+closed: 2026-12-18T17:23:52Z
 ---
 
 Found by Lotline on 0.4.6, served at http://lotline-rust.desktop/ through Caddy. Every write takes its Tessera-Write-Id from crypto.randomUUID() (src/transport.ts, run), which a browser defines only in a secure context: on plain http with any host but localhost it is undefined. The call throws after the forms listener has prevented the submit (src/forms.ts); run() rejects, the listener catches the rejection and drops it, and nothing is sent, shown or logged. Sign-in, and every other write, does nothing.
@@ -37,3 +38,7 @@ Firefox did not start here at first: this host (Ubuntu 26.04) lacks libgtk-3-0t6
 Bite: with src/transport.ts from main, the 2 new transport unit tests and the UUID browser test fail in both engines. With src/forms.ts from main, 4 of the new form unit tests and the hand-back browser test fail in both engines. Without the dispatched check in src/forms.ts, the 2 tests for a write already sent (a failed follow-up visit, a throwing after) fail.
 
 One change from the plan: the form is handed back in a task of its own. The browser test showed that a click's submission can fail in a microtask while its submit event is still being dispatched, when a browser ignores requestSubmit; jsdom did not show it.
+
+### 2026-12-18T17:23:52Z
+
+Delivered via PR #60 (9c731bf). Writes are sent from an insecure origin, and a form submission that fails before it is sent goes to the browser.
